@@ -386,10 +386,10 @@ class TileView(
 
             override fun onPlayerError(error: PlaybackException) {
                 val detail = (error.cause?.message ?: error.message ?: "").replace("\n", " ").replace(credRegex, "rtsp://***@").take(70)
-                showStatus(
-                    "Sin señal\n" + error.errorCodeName + (if (detail.isEmpty()) "" else "\n" + detail),
-                    true
-                )
+                val raw = "Sin señal\n" + error.errorCodeName + (if (detail.isEmpty()) "" else "\n" + detail)
+                val hint = if (BuildConfig.LITE) null else hintFor(error, detail)
+                showStatus(if (hint != null) "Sin señal\n" + hint else raw, true)
+                if (hint == null && !BuildConfig.LITE) probeHost(raw)
                 scheduleRetry()
             }
         })
@@ -416,10 +416,52 @@ class TileView(
         handler.postDelayed(watchdog, 12000L)
     }
 
+    /** Explicación en claro del fallo cuando se reconoce por el propio mensaje de error. */
+    private fun hintFor(error: PlaybackException, detail: String): String? {
+        val d = detail.lowercase()
+        return when {
+            d.contains("401") || d.contains("unauthorized") -> "Usuario o contraseña incorrectos"
+            d.contains("403") -> "La cámara rechaza este usuario (sin permiso de vídeo)"
+            d.contains("404") || d.contains("not found") -> "Ruta de vídeo no válida (revisa canal o URL)"
+            d.contains("453") || d.contains("503") -> "La cámara está saturada de conexiones; reintentando"
+            error.errorCode == PlaybackException.ERROR_CODE_DECODING_FAILED ||
+                error.errorCode == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED ||
+                error.errorCode == PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED ->
+                "Esta tele no puede decodificar el vídeo (prueba SD)"
+            else -> null
+        }
+    }
+
+    /** Comprueba si el equipo contesta en su puerto y lo dice en claro (hilo de fondo; no toca la red desde el hilo principal). */
+    private fun probeHost(fallback: String) {
+        val host = camera.host
+        val url = StreamUrls.url(camera, useMainStream)
+        val port = try { java.net.URI(url).port.takeIf { it > 0 } } catch (e: Exception) { null } ?: camera.port
+        Thread {
+            val ok = try {
+                java.net.Socket().use { s ->
+                    s.connect(java.net.InetSocketAddress(host, port), 2500)
+                    true
+                }
+            } catch (e: Exception) {
+                false
+            }
+            handler.post {
+                if (!active || gotFrame) return@post
+                val msg = if (!ok) "No responde en " + host + ":" + port + "\n(apagada, sin red o IP distinta)"
+                else "Responde en " + host + ":" + port + " pero no envía vídeo\n(revisa usuario, canal o formato)"
+                showStatus("Sin señal\n" + msg, true)
+            }
+        }.start()
+    }
+
     private fun scheduleRetry() {
         if (!active) return
         attempts++
-        val delay = minOf(3000L * attempts, 15000L)
+        // espera creciente (rápida al principio) con un poco de azar para que 16 cámaras no reconecten a la vez
+        val steps = longArrayOf(1500L, 3000L, 6000L, 10000L, 15000L)
+        val delay = if (BuildConfig.LITE) minOf(3000L * attempts, 15000L)
+            else steps[minOf(attempts - 1, steps.size - 1).coerceAtLeast(0)] + (Math.random() * 800).toLong()
         handler.removeCallbacks(retryRunnable)
         handler.postDelayed(retryRunnable, delay)
     }

@@ -122,6 +122,13 @@ class CameraStore(context: Context) {
             prefs.edit().putBoolean("showInfo", v).apply()
         }
 
+    /** Avisos con la app en segundo plano (solo edición completa). */
+    var alertsOn: Boolean
+        get() = prefs.getBoolean("alertsOn", false)
+        set(v) {
+            prefs.edit().putBoolean("alertsOn", v).apply()
+        }
+
     var eventsOpen: Boolean
         get() = prefs.getBoolean("eventsOpen", false)
         set(v) {

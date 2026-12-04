@@ -50,6 +50,7 @@ class MainActivity : Activity() {
     private lateinit var chipHd: Chip
     private lateinit var chipEvents: Chip
     private lateinit var chipInfo: Chip
+    private lateinit var chipAlerts: Chip
     private lateinit var panel: EventPanel
     private var hub: EventHub? = null
     private var unseen = 0
@@ -96,6 +97,11 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        if (!BuildConfig.LITE) {
+            AlertService.visible = true
+            AlertService.instance?.update()
+            if (store.alertsOn) AlertService.start(this)
+        }
         if (unlocked && pinStore.isSet() && System.currentTimeMillis() - pausedAt > 60000L) unlocked = false
         if (pinStore.isSet() && !unlocked) {
             showLock()
@@ -117,6 +123,10 @@ class MainActivity : Activity() {
 
     override fun onStop() {
         super.onStop()
+        if (!BuildConfig.LITE && store.alertsOn) {
+            AlertService.visible = false
+            AlertService.instance?.update()
+        }
         handler.removeCallbacksAndMessages(null)
         stopTiles()
         stopEvents()
@@ -314,6 +324,7 @@ class MainActivity : Activity() {
             renderGrid()
         }
         chipEvents = chip("Eventos") { toggleEvents() }
+        chipAlerts = chip("Avisos") { toggleAlerts() }
         chipInfo = chip("i") {
             store.showInfo = !store.showInfo
             for (t in tiles) t.setInfo(store.showInfo)
@@ -340,6 +351,7 @@ class MainActivity : Activity() {
         bar.addView(spacer, LinearLayout.LayoutParams(0, 1, 1f))
         addToBar(chipAuto)
         addToBar(chipInfo)
+        if (!BuildConfig.LITE) addToBar(chipAlerts)
         if (!BuildConfig.LITE) addToBar(chipEvents)
         addToBar(camsChip)
         addToBar(clock, 20)
@@ -381,6 +393,7 @@ class MainActivity : Activity() {
         chipHd.active = store.hd
         chipHd.text = if (store.hd) "HD" else "SD"
         chipEvents.active = store.eventsOpen
+        chipAlerts.active = store.alertsOn
         chipInfo.active = store.showInfo
         chipEvents.text = if (unseen > 0 && !store.eventsOpen) "Eventos ($unseen)" else "Eventos"
     }
@@ -531,6 +544,32 @@ class MainActivity : Activity() {
         Thread { h.stop() }.start()
     }
 
+    private fun toggleAlerts() {
+        if (BuildConfig.LITE) return
+        val on = !store.alertsOn
+        store.alertsOn = on
+        if (on) {
+            if (!AlertService.canOverlay(this)) {
+                Toast.makeText(this, "Activa «Mostrar sobre otras apps» para TV VMS y vuelve", Toast.LENGTH_LONG).show()
+                try {
+                    startActivity(
+                        android.content.Intent(
+                            android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                            android.net.Uri.parse("package:" + packageName)
+                        )
+                    )
+                } catch (e: Exception) {
+                    Toast.makeText(this, "Esta tele no tiene ese ajuste: busca TV VMS en Ajustes > Aplicaciones > Permisos", Toast.LENGTH_LONG).show()
+                }
+            }
+            AlertService.visible = true
+            AlertService.start(this)
+        } else {
+            AlertService.stop(this)
+        }
+        updateBar()
+    }
+
     private fun toggleEvents() {
         if (BuildConfig.LITE) return
         store.eventsOpen = !store.eventsOpen
@@ -605,7 +644,7 @@ class MainActivity : Activity() {
         for ((n, t) in starting.withIndex()) {
             handler.postDelayed({
                 if (tiles.contains(t)) t.start()
-            }, n * 250L)
+            }, n * (if (BuildConfig.LITE) 250L else 120L))
         }
         pageLabel.text = (if (custom) "Mi vista" else (page + 1).toString() + " / " + pages) + "   ·   " + shown.size + " cámaras"
         if (bar.visibility != View.VISIBLE) tiles.firstOrNull()?.requestFocus()
