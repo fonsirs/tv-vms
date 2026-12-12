@@ -51,6 +51,7 @@ class MainActivity : Activity() {
     private lateinit var chipEvents: Chip
     private lateinit var chipInfo: Chip
     private lateinit var chipAlerts: Chip
+    private lateinit var menuChip: Chip
     private lateinit var panel: EventPanel
     private var hub: EventHub? = null
     private var unseen = 0
@@ -102,6 +103,7 @@ class MainActivity : Activity() {
             AlertService.instance?.update()
             if (store.alertsOn) AlertService.start(this)
         }
+        watchNetwork()
         if (unlocked && pinStore.isSet() && System.currentTimeMillis() - pausedAt > 60000L) unlocked = false
         if (pinStore.isSet() && !unlocked) {
             showLock()
@@ -121,8 +123,40 @@ class MainActivity : Activity() {
         stopEvents()
     }
 
+    // ---- Al volver la red, las cámaras caídas reconectan enseguida
+    private var netCallback: android.net.ConnectivityManager.NetworkCallback? = null
+
+    private fun watchNetwork() {
+        if (netCallback != null) return
+        try {
+            val cm = getSystemService(android.content.Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+            val cb = object : android.net.ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: android.net.Network) {
+                    runOnUiThread {
+                        for ((n, t) in ArrayList(tiles).withIndex()) {
+                            handler.postDelayed({ if (tiles.contains(t)) t.reconnectNow() }, n * 150L)
+                        }
+                    }
+                }
+            }
+            cm.registerNetworkCallback(android.net.NetworkRequest.Builder().build(), cb)
+            netCallback = cb
+        } catch (e: Exception) {
+        }
+    }
+
+    private fun unwatchNetwork() {
+        val cb = netCallback ?: return
+        netCallback = null
+        try {
+            (getSystemService(android.content.Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager).unregisterNetworkCallback(cb)
+        } catch (e: Exception) {
+        }
+    }
+
     override fun onStop() {
         super.onStop()
+        unwatchNetwork()
         if (!BuildConfig.LITE && store.alertsOn) {
             AlertService.visible = false
             AlertService.instance?.update()
@@ -324,7 +358,7 @@ class MainActivity : Activity() {
             renderGrid()
         }
         chipEvents = chip("Eventos") { toggleEvents() }
-        chipAlerts = chip("Avisos") { toggleAlerts() }
+        chipAlerts = chip("Avisos") { showAlertSettings() }
         chipInfo = chip("i") {
             store.showInfo = !store.showInfo
             for (t in tiles) t.setInfo(store.showInfo)
@@ -340,21 +374,50 @@ class MainActivity : Activity() {
         clock.typeface = Typeface.DEFAULT_BOLD
         clock.text = timeFmt.format(Date())
 
-        bar.addView(brand, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(36)))
-        addToBar(chip4, 28)
-        addToBar(chip8)
-        addToBar(chip16)
-        addToBar(chipCustom)
-        // las flechas de página solo aparecen cuando hay más de una página
-        addToBar(chipPrev, 22)
-        addToBar(chipNext)
-        bar.addView(spacer, LinearLayout.LayoutParams(0, 1, 1f))
-        addToBar(chipAuto)
-        addToBar(chipInfo)
-        if (!BuildConfig.LITE) addToBar(chipAlerts)
-        if (!BuildConfig.LITE) addToBar(chipEvents)
-        addToBar(camsChip)
-        addToBar(clock, 20)
+        if (BuildConfig.LITE) bar.addView(brand, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(36)))
+        menuChip = chip("☰  Menú") { showMenu() }
+        menuChip.filled = true
+        menuChip.shiny = true
+        if (!BuildConfig.LITE) chipAuto.shiny = true
+        if (BuildConfig.LITE) {
+            addToBar(chip4, 28)
+            addToBar(chip8)
+            addToBar(chip16)
+            addToBar(chipCustom)
+            // las flechas de página solo aparecen cuando hay más de una página
+            addToBar(chipPrev, 22)
+            addToBar(chipNext)
+            bar.addView(spacer, LinearLayout.LayoutParams(0, 1, 1f))
+            addToBar(chipAuto)
+            addToBar(chipInfo)
+            addToBar(camsChip)
+            addToBar(clock, 20)
+        } else {
+            // completa: tres zonas; las laterales ocupan lo mismo, así flechas y Auto quedan en el centro exacto
+            val left = LinearLayout(this)
+            left.orientation = LinearLayout.HORIZONTAL
+            left.gravity = Gravity.CENTER_VERTICAL or Gravity.START
+            left.addView(brand, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(36)))
+            val center = LinearLayout(this)
+            center.orientation = LinearLayout.HORIZONTAL
+            center.gravity = Gravity.CENTER
+            val right = LinearLayout(this)
+            right.orientation = LinearLayout.HORIZONTAL
+            right.gravity = Gravity.CENTER_VERTICAL or Gravity.END
+            fun put(box: LinearLayout, v: View, leftMargin: Int) {
+                val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                lp.setMargins(dp(leftMargin), 0, 0, 0)
+                box.addView(v, lp)
+            }
+            put(center, chipPrev, 0)
+            put(center, chipAuto, 6)
+            put(center, chipNext, 6)
+            put(right, clock, 0)
+            put(right, menuChip, 20)
+            bar.addView(left, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            bar.addView(center, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            bar.addView(right, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        }
 
         content = FrameLayout(this)
 
@@ -396,6 +459,7 @@ class MainActivity : Activity() {
         chipAlerts.active = store.alertsOn
         chipInfo.active = store.showInfo
         chipEvents.text = if (unseen > 0 && !store.eventsOpen) "Eventos ($unseen)" else "Eventos"
+        menuChip.text = if (unseen > 0 && !store.eventsOpen && !BuildConfig.LITE) "☰  Menú ($unseen)" else "☰  Menú"
     }
 
     // ------------------------------------------------------------- Rejilla
@@ -544,9 +608,8 @@ class MainActivity : Activity() {
         Thread { h.stop() }.start()
     }
 
-    private fun toggleAlerts() {
+    private fun setAlerts(on: Boolean) {
         if (BuildConfig.LITE) return
-        val on = !store.alertsOn
         store.alertsOn = on
         if (on) {
             if (!AlertService.canOverlay(this)) {
@@ -568,6 +631,133 @@ class MainActivity : Activity() {
             AlertService.stop(this)
         }
         updateBar()
+    }
+
+    /** Elige qué tipos de evento avisan sobre otras apps y activa/desactiva los avisos. */
+    private fun showAlertSettings() {
+        val kinds = listOf(
+            "MOTION" to "Movimiento (cámaras sin detección inteligente)",
+            "PERSON" to "Persona y rostro",
+            "VEHICLE" to "Vehículo",
+            "LINE" to "Cruce de línea e intrusión",
+            "ALERT" to "Otras alertas (tapada, sin vídeo, objeto…)"
+        )
+        val current = store.alertKinds
+        val checked = BooleanArray(kinds.size) { kinds[it].first in current }
+        val b = AlertDialog.Builder(this)
+            .setTitle(if (store.alertsOn) "Avisos activados: qué te avisa" else "Avisos: elige qué te avisa")
+            .setMultiChoiceItems(kinds.map { it.second }.toTypedArray(), checked) { _, which, isChecked -> checked[which] = isChecked }
+            .setPositiveButton(if (store.alertsOn) "Guardar" else "Guardar y activar", null)
+            .setNegativeButton("Cancelar", null)
+        if (store.alertsOn) b.setNeutralButton("Desactivar avisos", null)
+        val dlg = b.create()
+        dlg.setOnShowListener {
+            dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val sel = HashSet<String>()
+                for (i in kinds.indices) if (checked[i]) sel.add(kinds[i].first)
+                if (sel.isEmpty()) {
+                    Toast.makeText(this, "Marca al menos un tipo de evento", Toast.LENGTH_SHORT).show()
+                    return@setOnClickListener
+                }
+                store.alertKinds = sel
+                if (!store.alertsOn) setAlerts(true) else updateBar()
+                dlg.dismiss()
+            }
+            if (store.alertsOn) {
+                dlg.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+                    setAlerts(false)
+                    dlg.dismiss()
+                }
+            }
+        }
+        dlg.show()
+    }
+
+    /** Menú desplegable con todas las opciones (edición completa). */
+    private fun showMenu() {
+        kickBar()
+        val dlg = android.app.Dialog(this)
+        dlg.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+        val col = LinearLayout(this)
+        col.orientation = LinearLayout.VERTICAL
+        val bg = GradientDrawable()
+        bg.setColor(Color.parseColor("#F2161A21"))
+        bg.cornerRadius = dp(16).toFloat()
+        bg.setStroke(dp(2), Color.parseColor("#EBC869"))
+        col.background = bg
+        col.setPadding(dp(14), dp(12), dp(14), dp(12))
+
+        fun label(t: String) {
+            val tv = TextView(this)
+            tv.text = t
+            tv.setTextColor(muted)
+            tv.textSize = 12f
+            tv.setPadding(dp(6), dp(4), 0, dp(2))
+            col.addView(tv)
+        }
+        fun row(text: String, active: Boolean, action: () -> Unit): Chip {
+            val c = Chip(this, text)
+            c.shiny = true
+            c.active = active
+            c.gravity = Gravity.CENTER_VERTICAL or Gravity.START
+            c.minWidth = dp(300)
+            c.setOnClickListener {
+                dlg.dismiss()
+                action()
+            }
+            val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            lp.setMargins(0, dp(3), 0, dp(3))
+            col.addView(c, lp)
+            return c
+        }
+
+        label("CUADRÍCULA")
+        val grid = LinearLayout(this)
+        grid.orientation = LinearLayout.HORIZONTAL
+        val g = store.gridSize
+        var first: View? = null
+        for ((n, text) in listOf(4 to "4", 8 to "8", 16 to "16", 0 to "★ Mi vista")) {
+            val c = Chip(this, text)
+            c.shiny = true
+            c.active = g == n
+            c.setOnClickListener {
+                dlg.dismiss()
+                if (n == 0) onCustomChip() else setGrid(n)
+            }
+            val lp = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, if (n == 0) 2f else 1f)
+            lp.setMargins(dp(2), dp(3), dp(2), dp(3))
+            grid.addView(c, lp)
+            if (first == null) first = c
+        }
+        col.addView(grid)
+
+        label("OPCIONES")
+        row("Información de las cámaras (i)", store.showInfo) {
+            store.showInfo = !store.showInfo
+            for (t in tiles) t.setInfo(store.showInfo)
+            panel.setInfoVisible(store.showInfo)
+            updateBar()
+        }
+        row(if (unseen > 0 && !store.eventsOpen) "Eventos ($unseen)" else "Eventos", store.eventsOpen) { toggleEvents() }
+        row(if (store.alertsOn) "Avisos sobre otras apps ●" else "Avisos sobre otras apps", store.alertsOn) { showAlertSettings() }
+        row("Cámaras (añadir y editar)", false) { dialogs.showList() }
+
+        dlg.setContentView(col)
+        val w = dlg.window
+        if (w != null) {
+            w.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+            // justo debajo del botón Menú y alineado a su borde derecho
+            val loc = IntArray(2)
+            menuChip.getLocationOnScreen(loc)
+            w.setGravity(Gravity.TOP or Gravity.END)
+            w.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+            val p = w.attributes
+            p.x = maxOf(0, resources.displayMetrics.widthPixels - (loc[0] + menuChip.width))
+            p.y = loc[1] + menuChip.height + dp(6)
+            w.attributes = p
+        }
+        dlg.show()
+        first?.requestFocus()
     }
 
     private fun toggleEvents() {
@@ -606,6 +796,7 @@ class MainActivity : Activity() {
         if (page >= pages) page = 0
         chipPrev.visibility = if (pages > 1) View.VISIBLE else View.GONE
         chipNext.visibility = if (pages > 1) View.VISIBLE else View.GONE
+        if (!BuildConfig.LITE) chipAuto.visibility = if (pages > 1) View.VISIBLE else View.GONE
 
         if (cameras.isEmpty()) {
             showEmptyState()
@@ -762,7 +953,7 @@ class MainActivity : Activity() {
 
     private fun showBar() {
         bar.visibility = View.VISIBLE
-        chip4.requestFocus()
+        (if (BuildConfig.LITE) chip4 else menuChip).requestFocus()
         kickBar()
     }
 

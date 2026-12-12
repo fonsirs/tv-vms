@@ -17,6 +17,12 @@ class Chip(context: Context, label: String) : TextView(context) {
             field = value
             refresh()
         }
+    /** Estilo oro con brillo (menú de la edición completa). */
+    var shiny: Boolean = false
+        set(value) {
+            field = value
+            refresh()
+        }
     var active: Boolean = false
         set(value) {
             field = value
@@ -40,7 +46,19 @@ class Chip(context: Context, label: String) : TextView(context) {
     private fun refresh() {
         val bg = GradientDrawable()
         bg.cornerRadius = dp(22).toFloat()
-        if (isFocused) {
+        if (shiny && (isFocused || filled)) {
+            bg.orientation = GradientDrawable.Orientation.TOP_BOTTOM
+            bg.colors = intArrayOf(
+                Color.parseColor("#FFEFB0"), Color.parseColor("#EBC869"),
+                Color.parseColor("#C9A04B"), Color.parseColor("#9C7420")
+            )
+            bg.setStroke(dp(1), Color.parseColor("#FFF3C4"))
+            setTextColor(Color.parseColor("#1A1405"))
+        } else if (shiny && active) {
+            bg.setColor(Color.parseColor("#262B33"))
+            bg.setStroke(dp(2), Color.parseColor("#EBC869"))
+            setTextColor(Color.parseColor("#F5DC8A"))
+        } else if (isFocused) {
             bg.setColor(gold)
             setTextColor(Color.parseColor("#14181F"))
         } else if (active) {

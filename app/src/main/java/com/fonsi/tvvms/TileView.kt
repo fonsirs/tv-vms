@@ -315,6 +315,46 @@ class TileView(
         val h = maxOf(2, w * tv.height / tv.width)
         return try { tv.getBitmap(w, h) } catch (e: Exception) { null }
     }
+    // ---- Vigilante de imagen (las dos ediciones): detecta congelados y mide la calidad (punto de color)
+    private var lastRendered2 = -1
+    private var lastProgressAt = 0L
+    private var lastIrregularAt = 0L
+    private val qualityTick = object : Runnable {
+        override fun run() {
+            if (!active || !gotFrame) return
+            val now = android.os.SystemClock.elapsedRealtime()
+            val c = player?.videoDecoderCounters
+            if (c != null) {
+                c.ensureUpdated()
+                val n = c.renderedOutputBufferCount
+                if (n != lastRendered2) {
+                    lastRendered2 = n
+                    lastProgressAt = now
+                }
+            }
+            val gap = now - lastProgressAt
+            if (gap >= 5000L) {
+                // imagen congelada: reconectar sin esperar
+                attempts++
+                lastIrregularAt = now
+                connect()
+                return
+            }
+            if (gap >= 1500L) lastIrregularAt = now
+            // verde = buena; ámbar = hubo cortes en los últimos 30 s
+            dotShape.setColor(if (now - lastIrregularAt < 30000L) amber else green)
+            handler.postDelayed(this, 1000L)
+        }
+    }
+
+    /** Reintenta ya (sin esperar el turno) si está en fallo; lo usa el aviso de "vuelve la red". */
+    fun reconnectNow() {
+        if (!active || gotFrame || attempts == 0) return
+        handler.removeCallbacks(retryRunnable)
+        handler.removeCallbacks(watchdog)
+        connect()
+    }
+
     private val watchdog = Runnable {
         if (active && !gotFrame) {
             attempts++
@@ -327,11 +367,13 @@ class TileView(
         handler.removeCallbacks(retryRunnable)
         handler.removeCallbacks(watchdog)
         handler.removeCallbacks(flashOff)
+        handler.removeCallbacks(qualityTick)
         releasePlayer()
     }
 
     private fun releasePlayer() {
         handler.removeCallbacks(infoTick)
+        handler.removeCallbacks(qualityTick)
         diag.visibility = View.GONE
         playerView.player = null
         player?.release()
@@ -382,6 +424,13 @@ class TileView(
                 attempts = 0
                 status.visibility = View.GONE
                 dotShape.setColor(green)
+                run {
+                    val now = android.os.SystemClock.elapsedRealtime()
+                    lastRendered2 = -1
+                    lastProgressAt = now
+                    handler.removeCallbacks(qualityTick)
+                    handler.postDelayed(qualityTick, 1000L)
+                }
             }
 
             override fun onPlayerError(error: PlaybackException) {

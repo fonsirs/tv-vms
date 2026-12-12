@@ -54,6 +54,7 @@ class AlertService : Service() {
 
     private val handler = Handler(Looper.getMainLooper())
     private var hub: EventHub? = null
+    private var store: CameraStore? = null
     private var popup: View? = null
     private var popupImg: ImageView? = null
     private var popupEv: CamEvent? = null
@@ -106,13 +107,14 @@ class AlertService : Service() {
     }
 
     private fun startHub() {
-        val store = CameraStore(this)
+        val st = CameraStore(this)
+        store = st
         DeviceNames.init(this)
-        val cams = store.load()
+        val cams = st.load()
         if (cams.isEmpty()) return
         val h = EventHub(
             onEvent = { ev ->
-                if (ev.kind != CamEvent.Kind.MOTION) handler.post { showPopup(ev) }
+                if (store?.alertKinds?.contains(ev.kind.name) == true) handler.post { showPopup(ev) }
             },
             onThumb = { ev ->
                 handler.post {

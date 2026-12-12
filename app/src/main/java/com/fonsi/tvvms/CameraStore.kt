@@ -129,6 +129,13 @@ class CameraStore(context: Context) {
             prefs.edit().putBoolean("alertsOn", v).apply()
         }
 
+    /** Tipos de evento que avisan sobre otras apps (nombres de CamEvent.Kind). Por defecto todo menos movimiento. */
+    var alertKinds: Set<String>
+        get() = prefs.getString("alertKinds", "PERSON,VEHICLE,LINE,ALERT")!!.split(",").filter { it.isNotBlank() }.toSet()
+        set(v) {
+            prefs.edit().putString("alertKinds", v.joinToString(",")).apply()
+        }
+
     var eventsOpen: Boolean
         get() = prefs.getBoolean("eventsOpen", false)
         set(v) {
