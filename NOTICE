@@ -5,6 +5,6 @@ Este producto incluye software de terceros:
 
 - AndroidX Media3 (ExoPlayer, módulo RTSP incluido con un parche local)
   Copyright The Android Open Source Project. Licencia Apache 2.0.
-  Texto completo: LICENSE-media3.txt
+  Texto completo: licencias/media3-apache-2.0.txt
 - AndroidX Annotation, checker-qual y error_prone_annotations (solo en compilación).
   Licencias Apache 2.0 / MIT.
